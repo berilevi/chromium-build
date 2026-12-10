@@ -113,8 +113,9 @@ CHROMIUM_NO_SANDBOX=1 chromium
 
 Run **Build Chromium ARM64** from the Actions tab. Leave the version blank for
 the repository pin, enter `latest` for Linux Stable, or enter a specific version.
-The workflow accepts ThinLTO and PGO options and uploads the `.deb` and SHA-256
-checksum together as the `chromium-vaapi-arm64` artifact.
+The workflow uploads the `.deb` and SHA-256 checksum together as the
+`chromium-vaapi-arm64` artifact. PGO is enabled by default. ThinLTO is optional
+because its link step can exceed the memory on standard hosted runners.
 
 The standard GitHub-hosted runner has a six hour job limit. The workflow can
 resume Ninja across up to six jobs using temporary build artifacts. Expect a

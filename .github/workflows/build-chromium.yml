@@ -1,4 +1,5 @@
 name: Build Chromium ARM64
+run-name: Chromium ARM64 ${{ inputs.version || 'pinned' }} (${{ inputs.configure_only && 'configuration' || 'build' }})
 
 on:
   workflow_dispatch:
@@ -11,9 +12,9 @@ on:
         type: boolean
         default: false
       lto:
-        description: Enable ThinLTO
+        description: Enable ThinLTO on a runner with enough memory
         type: boolean
-        default: true
+        default: false
       pgo:
         description: Enable profile guided optimization
         type: boolean
@@ -44,8 +45,11 @@ jobs:
       - name: Free disk space on the standard hosted runner
         if: runner.environment == 'github-hosted' && (inputs.configure_only || !vars.BUILD_RUNNER)
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache \
-            /usr/local/.ghcup /usr/share/swift /usr/lib/jvm /usr/local/share/powershell
+          free_kib=$(df --output=avail -k "$RUNNER_TEMP" | tail -n 1)
+          if [[ "$CHECKPOINT_BUILD" == true ]] || (( free_kib < 30 * 1024 * 1024 )); then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache \
+              /usr/local/.ghcup /usr/share/swift /usr/lib/jvm /usr/local/share/powershell
+          fi
 
       - name: Set up build workspace
         id: workspace

@@ -280,6 +280,7 @@ if [ "$RESUME_BUILD" = 0 ]; then
     echo "== installing CPython $PYTHON_VERSION =="
     curl -fsSL --retry 3 -o cpython3.zip \
       "https://chrome-infra-packages.appspot.com/dl/infra/3pp/tools/cpython3/linux-amd64/+/$PYTHON_VERSION"
+    mkdir -p third_party/cpython3/host
     unzip -oq cpython3.zip -d third_party/cpython3/host
     rm cpython3.zip
     third_party/cpython3/host/bin/python3 --version
