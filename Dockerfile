@@ -9,6 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tar \
     xz-utils \
     gzip \
+    unzip \
     ninja-build \
     pkg-config \
     dpkg-dev \

@@ -22,15 +22,21 @@ on:
 permissions:
   contents: read
 
+env:
+  VER: ${{ inputs.version }}
+  LTO: ${{ inputs.lto && '1' || '0' }}
+  PGO: ${{ inputs.pgo && '1' || '0' }}
+  CHECKPOINT_BUILD: ${{ !inputs.configure_only && !vars.BUILD_RUNNER }}
+  LAST_PART: 6
+
 jobs:
-  build:
+  build_1:
+    name: Chromium build (part 1)
     runs-on: ${{ (!inputs.configure_only && vars.BUILD_RUNNER) || 'ubuntu-24.04' }}
     timeout-minutes: ${{ fromJSON((!inputs.configure_only && vars.BUILD_RUNNER && '1440') || '360') }}
-    env:
-      VER: ${{ inputs.version }}
-      LTO: ${{ inputs.lto && '1' || '0' }}
-      PGO: ${{ inputs.pgo && '1' || '0' }}
-    steps:
+    outputs: &part_outputs
+      checkpoint: ${{ steps.compile.outputs.checkpoint }}
+    steps: &build_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -38,43 +44,96 @@ jobs:
       - name: Free disk space on the standard hosted runner
         if: runner.environment == 'github-hosted' && (inputs.configure_only || !vars.BUILD_RUNNER)
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
-          df -h "$RUNNER_TEMP"
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache \
+            /usr/local/.ghcup /usr/share/swift /usr/lib/jvm /usr/local/share/powershell
 
-      - name: Check runner capacity
-        env:
-          CONFIGURE_ONLY: ${{ inputs.configure_only }}
+      - name: Set up build workspace
+        id: workspace
         run: |
-          df -h "$RUNNER_TEMP"
           if [[ "$(uname -m)" != x86_64 ]]; then
             echo '::error::The Chromium cross-build requires an x86-64 Linux runner.'
             exit 1
           fi
-          if [[ "$CONFIGURE_ONLY" == false ]]; then
-            free_kib=$(df --output=avail -k "$RUNNER_TEMP" | tail -n 1)
-            if (( free_kib < 70 * 1024 * 1024 )); then
-              echo '::error::The Chromium compile requires at least 70 GiB of free disk. Set the BUILD_RUNNER repository variable to an appropriately sized Linux x86-64 runner.'
-              exit 1
+          part=${GITHUB_JOB##*_}
+          if [[ "$CHECKPOINT_BUILD" == true ]]; then
+            # Keep the same absolute path in every job for generated build files.
+            build_root=/mnt/chromium-build
+            sudo install -d -o "$(id -u)" -g "$(id -g)" "$build_root"
+            if (( part > 1 )); then
+              echo "previous=chromium-build-$((part - 1)).tar.zst" >> "$GITHUB_OUTPUT"
             fi
+            echo "archive=$RUNNER_TEMP/chromium-build-$part.tar.zst" >> "$GITHUB_OUTPUT"
+          else
+            build_root=$(mktemp -d "$RUNNER_TEMP/chromium-build.XXXXXX")
           fi
-          echo "ROOT=$(mktemp -d "$RUNNER_TEMP/chromium-build.XXXXXX")" >> "$GITHUB_ENV"
+          echo "ROOT=$build_root" >> "$GITHUB_ENV"
+          echo "PART=$part" >> "$GITHUB_ENV"
+          df -h "$build_root" "$RUNNER_TEMP"
 
       - name: Install build tools on GitHub-hosted runners
         if: runner.environment == 'github-hosted'
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3 curl tar xz-utils gzip ninja-build pkg-config dpkg-dev binutils
+          sudo apt-get install -y python3 curl tar xz-utils gzip unzip ninja-build pkg-config dpkg-dev binutils zstd
 
-      - name: Check Chromium build configuration
-        if: inputs.configure_only
+      - name: Configure Chromium
+        if: (inputs.configure_only || env.CHECKPOINT_BUILD == 'true') && !steps.workspace.outputs.previous
         run: ./build-chromium-arm64-vaapi.sh --configure-only
 
+      - name: Download build checkpoint
+        if: steps.workspace.outputs.previous
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.workspace.outputs.previous }}
+          path: ${{ runner.temp }}
+
+      - name: Restore build checkpoint
+        if: steps.workspace.outputs.previous
+        env:
+          PREVIOUS: ${{ steps.workspace.outputs.previous }}
+        run: |
+          tar --zstd -xf "$RUNNER_TEMP/$PREVIOUS" -C "$ROOT"
+          rm "$RUNNER_TEMP/$PREVIOUS"
+          df -h "$ROOT" "$RUNNER_TEMP"
+
       - name: Compile and package Chromium
+        id: compile
         if: '!inputs.configure_only'
-        run: ./build-chromium-arm64-vaapi.sh
+        run: |
+          if [[ "$CHECKPOINT_BUILD" != true ]]; then
+            ./build-chromium-arm64-vaapi.sh
+            exit
+          fi
+          result=0
+          BUILD_TIMEOUT=285m ./build-chromium-arm64-vaapi.sh --resume-build || result=$?
+          if (( result == 124 && PART < LAST_PART )); then
+            echo 'checkpoint=true' >> "$GITHUB_OUTPUT"
+          elif (( result == 124 )); then
+            echo '::error::Chromium exceeded the available build time across all hosted jobs.'
+            exit "$result"
+          else
+            exit "$result"
+          fi
+
+      - name: Archive build checkpoint
+        if: steps.compile.outputs.checkpoint == 'true'
+        env:
+          CHECKPOINT: ${{ steps.workspace.outputs.archive }}
+        # Preserve subsecond file times so Ninja can reuse its outputs.
+        run: tar --format=pax -I 'zstd -T2 -3' -cf "$CHECKPOINT" -C "$ROOT" src
+
+      - name: Upload build checkpoint
+        if: steps.compile.outputs.checkpoint == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.workspace.outputs.archive }}
+          archive: false
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: error
 
       - name: Upload Debian package and checksum
-        if: '!inputs.configure_only'
+        if: ${{ !inputs.configure_only && steps.compile.outputs.checkpoint != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chromium-vaapi-arm64
@@ -83,3 +142,42 @@ jobs:
             ${{ env.ROOT }}/chromium-vaapi_*_arm64.deb.sha256
           if-no-files-found: error
           compression-level: 0
+
+  build_2:
+    name: Chromium build (part 2)
+    needs: build_1
+    if: needs.build_1.outputs.checkpoint == 'true'
+    runs-on: ubuntu-24.04
+    outputs: *part_outputs
+    steps: *build_steps
+
+  build_3:
+    name: Chromium build (part 3)
+    needs: build_2
+    if: needs.build_2.outputs.checkpoint == 'true'
+    runs-on: ubuntu-24.04
+    outputs: *part_outputs
+    steps: *build_steps
+
+  build_4:
+    name: Chromium build (part 4)
+    needs: build_3
+    if: needs.build_3.outputs.checkpoint == 'true'
+    runs-on: ubuntu-24.04
+    outputs: *part_outputs
+    steps: *build_steps
+
+  build_5:
+    name: Chromium build (part 5)
+    needs: build_4
+    if: needs.build_4.outputs.checkpoint == 'true'
+    runs-on: ubuntu-24.04
+    outputs: *part_outputs
+    steps: *build_steps
+
+  build_6:
+    name: Chromium build (part 6)
+    needs: build_5
+    if: needs.build_5.outputs.checkpoint == 'true'
+    runs-on: ubuntu-24.04
+    steps: *build_steps

@@ -1,9 +1,9 @@
 #!/bin/bash
 # Cross-build Chromium for arm64 with VA-API enabled, targeting Ubuntu 24.04 (glibc 2.39).
-# Host: any x86_64 Linux with python3 curl tar xz-utils gzip ninja-build pkg-config dpkg-dev binutils.
+# Host: any x86_64 Linux with python3 curl tar xz-utils gzip unzip ninja-build pkg-config dpkg-dev binutils.
 # Produces: $ROOT/chromium-vaapi_<ver>_arm64.deb (plus .sha256)
 #
-#   sudo apt install -y python3 curl xz-utils gzip ninja-build pkg-config dpkg-dev binutils
+#   sudo apt install -y python3 curl xz-utils gzip unzip ninja-build pkg-config dpkg-dev binutils
 # Re-runnable: keeps $ROOT/src, so a failed run resumes where it stopped.
 #   ./build-chromium-arm64-vaapi.sh                 # default pinned version
 #   ./build-chromium-arm64-vaapi.sh latest          # latest Linux Stable release
@@ -28,6 +28,7 @@ PKG_REV="${PKG_REV:-1}"
 CLEAN=0
 DRY_RUN=0
 CONFIGURE_ONLY=0
+RESUME_BUILD=0
 
 usage() {
   cat <<EOF
@@ -41,6 +42,7 @@ Options:
       --clean                 Remove existing \$ROOT/src before downloading
       --dry-run               Resolve versions/settings and exit without building
       --configure-only        Prepare sources and check the Ninja build graph
+      --resume-build          Compile and package a previously configured tree
   -h, --help                  Show this help message
 
 Environment overrides:
@@ -54,6 +56,7 @@ Environment overrides:
   LTO           1=ThinLTO, 0=disable ThinLTO (default: 1)
   PGO           1=use bundled PGO profile, 0=disable (default: 1)
   PKG_REV       Debian package revision suffix (default: 1)
+  BUILD_TIMEOUT Optional GNU timeout duration for Ninja (e.g. 285m)
   GOOGLE_API_KEY / GOOGLE_DEFAULT_CLIENT_ID / GOOGLE_DEFAULT_CLIENT_SECRET
                 Optional Google API credentials to bake into the build
 EOF
@@ -76,6 +79,10 @@ while [ $# -gt 0 ]; do
       ;;
     --configure-only)
       CONFIGURE_ONLY=1
+      shift
+      ;;
+    --resume-build)
+      RESUME_BUILD=1
       shift
       ;;
     -h|--help)
@@ -183,7 +190,13 @@ resolve_ubuntu_libdrm_version() {  # $1=deb arch  $2=mirror
   return 1
 }
 
-if [ "$VER" = "latest" ]; then
+if [ "$RESUME_BUILD" = 1 ]; then
+  if [ "$CLEAN" = 1 ] || [ "$CONFIGURE_ONLY" = 1 ] || [ ! -f "$ROOT/src/out/arm64/build.ninja" ]; then
+    echo 'ERROR: --resume-build requires a configured tree and runs without --clean or --configure-only.' >&2
+    exit 1
+  fi
+  VER=$(read_src_version "$ROOT/src" || true)
+elif [ "$VER" = "latest" ]; then
   echo "== resolving latest Linux Stable Chromium version =="
   VER=$(resolve_latest_chromium_version)
 fi
@@ -220,10 +233,10 @@ if [ "$DRY_RUN" = 1 ]; then
 fi
 
 # Verify required host tools early
-for cmd in python3 curl tar xz gzip ninja pkg-config dpkg-deb readelf strings; do
+for cmd in python3 curl tar xz gzip unzip ninja pkg-config dpkg-deb readelf strings; do
   command -v "$cmd" >/dev/null 2>&1 || {
     echo "ERROR: missing required host tool: $cmd" >&2
-    echo "Install with: sudo apt install -y python3 curl xz-utils gzip ninja-build pkg-config dpkg-dev binutils" >&2
+    echo "Install with: sudo apt install -y python3 curl xz-utils gzip unzip ninja-build pkg-config dpkg-dev binutils" >&2
     exit 1
   }
 done
@@ -254,142 +267,155 @@ fi
 cd src
 
 # --- 2. toolchains the lite tarball omits ------------------------------------
-python3 tools/clang/scripts/update.py
-python3 tools/rust/update_rust.py
-python3 build/linux/sysroot_scripts/install-sysroot.py --arch=arm64
-python3 build/linux/sysroot_scripts/install-sysroot.py --arch=amd64
+if [ "$RESUME_BUILD" = 0 ]; then
+  python3 tools/clang/scripts/update.py
+  python3 tools/rust/update_rust.py
+  python3 build/linux/sysroot_scripts/install-sysroot.py --arch=arm64
+  python3 build/linux/sysroot_scripts/install-sysroot.py --arch=amd64
 
-# node: blink/resource codegen shells out to it
-if [ -z "$NODE_VER" ]; then
-  NODE_VER=$(detect_node_version)
-  [ -n "$NODE_VER" ] || {
-    echo "ERROR: could not auto-detect NODE_VER from source; set NODE_VER=vX.Y.Z explicitly." >&2
-    exit 1
-  }
-fi
-[[ "$NODE_VER" == v* ]] || NODE_VER="v$NODE_VER"
-echo "== using Node.js $NODE_VER =="
-
-NODE_BIN="third_party/node/linux/node-linux-x64/bin/node"
-if [ ! -x "$NODE_BIN" ] || [ "$("$NODE_BIN" -v 2>/dev/null || true)" != "$NODE_VER" ]; then
-  rm -rf third_party/node/linux/node-linux-x64
-  mkdir -p third_party/node/linux
-  curl -fL --retry 3 "https://nodejs.org/dist/$NODE_VER/node-$NODE_VER-linux-x64.tar.xz" \
-    | tar -xJ -C third_party/node/linux
-  mv "third_party/node/linux/node-$NODE_VER-linux-x64" third_party/node/linux/node-linux-x64
-fi
-
-# go: dawn/tint generate-sources shells out to it
-if [ -z "$GO_VER" ]; then
-  GO_VER=$(detect_go_version)
-  [ -n "$GO_VER" ] || {
-    echo "ERROR: could not auto-detect GO_VER from third_party/dawn/DEPS; set GO_VER=X.Y.Z explicitly." >&2
-    exit 1
-  }
-fi
-GO_VER="${GO_VER#go}"
-echo "== using Go $GO_VER =="
-
-GO_BIN="third_party/dawn/tools/golang/linux-amd64/bin/go"
-if [ ! -x "$GO_BIN" ] || ! "$GO_BIN" version 2>/dev/null | grep -q "go${GO_VER} "; then
-  rm -rf third_party/dawn/tools/golang/linux-amd64
-  mkdir -p third_party/dawn/tools/golang
-  curl -fL --retry 3 "https://go.dev/dl/go$GO_VER.linux-amd64.tar.gz" \
-    | tar -xz -C third_party/dawn/tools/golang
-  mv third_party/dawn/tools/golang/go third_party/dawn/tools/golang/linux-amd64
-fi
-
-# --- 3. libdrm: keep it dynamic so it can be interposed ----------------------
-# Bundled //third_party/libdrm is a static_library and use_system_libdrm is
-# asserted chromeos-only, so use the unbundle shim instead. Older Debian sysroots
-# (e.g. bullseye's 2.4.104) predate drmSyncobjEventfd -> replace with Ubuntu's.
-drm_into_sysroot() {  # $1=deb arch  $2=multiarch triple  $3=mirror
-  local arch="$1" triple="$2" mirror="$3"
-  local sr
-  sr=$(sysroot_dir_for_arch "$arch") || {
-    echo "ERROR: could not locate sysroot directory for arch=$arch" >&2
-    exit 1
-  }
-
-  # Skip re-downloading if LIBDRM wasn't explicitly overridden and the sysroot
-  # already provides drmSyncobjEventfd (either from a prior run or newer sysroot).
-  if [ -z "$LIBDRM" ] && grep -q 'drmSyncobjEventfd' "$sr/usr/include/xf86drm.h" 2>/dev/null; then
-    echo "== $sr already provides drmSyncobjEventfd; skipping libdrm download =="
-    return 0
+  # Newer Chromium releases use their own CPython for GN and generated sources.
+  if grep -q 'third_party/cpython3/host/bin/python3' .gn && [ ! -x third_party/cpython3/host/bin/python3 ]; then
+    PYTHON_VERSION=$(sed -n "s/^[[:space:]]*'cpython3_version': '\([^']*\)'.*/\1/p" DEPS)
+    : "${PYTHON_VERSION:?Could not find the CPython package version in Chromium DEPS}"
+    echo "== installing CPython $PYTHON_VERSION =="
+    curl -fsSL --retry 3 -o cpython3.zip \
+      "https://chrome-infra-packages.appspot.com/dl/infra/3pp/tools/cpython3/linux-amd64/+/$PYTHON_VERSION"
+    unzip -oq cpython3.zip -d third_party/cpython3/host
+    rm cpython3.zip
+    third_party/cpython3/host/bin/python3 --version
   fi
 
-  local libdrm_ver="$LIBDRM"
-  if [ -z "$libdrm_ver" ]; then
-    libdrm_ver=$(resolve_ubuntu_libdrm_version "$arch" "$mirror" || echo "$FALLBACK_LIBDRM")
+  # node: blink/resource codegen shells out to it
+  if [ -z "$NODE_VER" ]; then
+    NODE_VER=$(detect_node_version)
+    [ -n "$NODE_VER" ] || {
+      echo "ERROR: could not auto-detect NODE_VER from source; set NODE_VER=vX.Y.Z explicitly." >&2
+      exit 1
+    }
   fi
-  echo "== installing libdrm $libdrm_ver ($arch) into $sr =="
+  [[ "$NODE_VER" == v* ]] || NODE_VER="v$NODE_VER"
+  echo "== using Node.js $NODE_VER =="
 
-  local tmp; tmp=$(mktemp -d)
-  for p in libdrm-dev libdrm2; do
-    curl -fL --retry 3 -o "$tmp/$p.deb" "$mirror/pool/main/libd/libdrm/${p}_${libdrm_ver}_$arch.deb"
-    dpkg-deb -x "$tmp/$p.deb" "$tmp/root"
-  done
-  cp -a "$tmp/root/usr/include/." "$sr/usr/include/"
-  cp -a "$tmp/root/usr/lib/$triple"/libdrm.so* "$sr/usr/lib/$triple/"
-  cp -a "$tmp/root/usr/lib/$triple/pkgconfig/libdrm.pc" "$sr/usr/lib/pkgconfig/libdrm.pc"
-  rm -rf "$tmp"
-}
+  NODE_BIN="third_party/node/linux/node-linux-x64/bin/node"
+  if [ ! -x "$NODE_BIN" ] || [ "$("$NODE_BIN" -v 2>/dev/null || true)" != "$NODE_VER" ]; then
+    rm -rf third_party/node/linux/node-linux-x64
+    mkdir -p third_party/node/linux
+    curl -fL --retry 3 "https://nodejs.org/dist/$NODE_VER/node-$NODE_VER-linux-x64.tar.xz" \
+      | tar -xJ -C third_party/node/linux
+    mv "third_party/node/linux/node-$NODE_VER-linux-x64" third_party/node/linux/node-linux-x64
+  fi
 
-# Replace libdrm in BOTH sysroots if needed: the arm64 target needs
-# drmSyncobjEventfd at runtime, and the amd64 host toolchain (v8 snapshot
-# generator pulls in ui/ozone/wayland) needs it at build time. Ubuntu's libdrm
-# may reference newer glibc symbols absent from an older link-time sysroot libc;
-# the -Wl,--allow-shlib-undefined patch below lets both target and host tools
-# link past them (they resolve against glibc 2.39 at runtime).
-drm_into_sysroot arm64 aarch64-linux-gnu http://ports.ubuntu.com/ubuntu-ports
-drm_into_sysroot amd64 x86_64-linux-gnu  http://archive.ubuntu.com/ubuntu
+  # go: dawn/tint generate-sources shells out to it
+  if [ -z "$GO_VER" ]; then
+    GO_VER=$(detect_go_version)
+    [ -n "$GO_VER" ] || {
+      echo "ERROR: could not auto-detect GO_VER from third_party/dawn/DEPS; set GO_VER=X.Y.Z explicitly." >&2
+      exit 1
+    }
+  fi
+  GO_VER="${GO_VER#go}"
+  echo "== using Go $GO_VER =="
 
-python3 build/linux/unbundle/replace_gn_files.py --system-libraries libdrm
+  GO_BIN="third_party/dawn/tools/golang/linux-amd64/bin/go"
+  if [ ! -x "$GO_BIN" ] || ! "$GO_BIN" version 2>/dev/null | grep -q "go${GO_VER} "; then
+    rm -rf third_party/dawn/tools/golang/linux-amd64
+    mkdir -p third_party/dawn/tools/golang
+    curl -fL --retry 3 "https://go.dev/dl/go$GO_VER.linux-amd64.tar.gz" \
+      | tar -xz -C third_party/dawn/tools/golang
+    mv third_party/dawn/tools/golang/go third_party/dawn/tools/golang/linux-amd64
+  fi
 
-# Don't let lld reject libdrm.so's undefined newer-glibc refs at link time.
-# Chromium has no extra_ldflags gn arg, so patch the shared ldflags config.
-if ! grep -q -- '--allow-shlib-undefined' build/config/compiler/BUILD.gn; then
-  sed -i 's|\(\s*\)"-Wl,--as-needed",|\1"-Wl,--as-needed",\n\1"-Wl,--allow-shlib-undefined",|' \
-    build/config/compiler/BUILD.gn
-  grep -q -- '--allow-shlib-undefined' build/config/compiler/BUILD.gn || {
-    echo "FAIL: could not patch -Wl,--allow-shlib-undefined into build/config/compiler/BUILD.gn" >&2
-    exit 1
+  # --- 3. libdrm: keep it dynamic so it can be interposed ----------------------
+  # Bundled //third_party/libdrm is a static_library and use_system_libdrm is
+  # asserted chromeos-only, so use the unbundle shim instead. Older Debian sysroots
+  # (e.g. bullseye's 2.4.104) predate drmSyncobjEventfd -> replace with Ubuntu's.
+  drm_into_sysroot() {  # $1=deb arch  $2=multiarch triple  $3=mirror
+    local arch="$1" triple="$2" mirror="$3"
+    local sr
+    sr=$(sysroot_dir_for_arch "$arch") || {
+      echo "ERROR: could not locate sysroot directory for arch=$arch" >&2
+      exit 1
+    }
+
+    # Skip re-downloading if LIBDRM wasn't explicitly overridden and the sysroot
+    # already provides drmSyncobjEventfd (either from a prior run or newer sysroot).
+    if [ -z "$LIBDRM" ] && grep -q 'drmSyncobjEventfd' "$sr/usr/include/xf86drm.h" 2>/dev/null; then
+      echo "== $sr already provides drmSyncobjEventfd; skipping libdrm download =="
+      return 0
+    fi
+
+    local libdrm_ver="$LIBDRM"
+    if [ -z "$libdrm_ver" ]; then
+      libdrm_ver=$(resolve_ubuntu_libdrm_version "$arch" "$mirror" || echo "$FALLBACK_LIBDRM")
+    fi
+    echo "== installing libdrm $libdrm_ver ($arch) into $sr =="
+
+    local tmp; tmp=$(mktemp -d)
+    for p in libdrm-dev libdrm2; do
+      curl -fL --retry 3 -o "$tmp/$p.deb" "$mirror/pool/main/libd/libdrm/${p}_${libdrm_ver}_$arch.deb"
+      dpkg-deb -x "$tmp/$p.deb" "$tmp/root"
+    done
+    cp -a "$tmp/root/usr/include/." "$sr/usr/include/"
+    cp -a "$tmp/root/usr/lib/$triple"/libdrm.so* "$sr/usr/lib/$triple/"
+    cp -a "$tmp/root/usr/lib/$triple/pkgconfig/libdrm.pc" "$sr/usr/lib/pkgconfig/libdrm.pc"
+    rm -rf "$tmp"
   }
-fi
 
-# tools/metrics:histograms_xml only exists in a git checkout
-if [ -f build/config/gclient_args.gni ]; then
-  sed -i 's/^generate_location_tags = true/generate_location_tags = false/' build/config/gclient_args.gni
-fi
+  # Replace libdrm in BOTH sysroots if needed: the arm64 target needs
+  # drmSyncobjEventfd at runtime, and the amd64 host toolchain (v8 snapshot
+  # generator pulls in ui/ozone/wayland) needs it at build time. Ubuntu's libdrm
+  # may reference newer glibc symbols absent from an older link-time sysroot libc;
+  # the -Wl,--allow-shlib-undefined patch below lets both target and host tools
+  # link past them (they resolve against glibc 2.39 at runtime).
+  drm_into_sysroot arm64 aarch64-linux-gnu http://ports.ubuntu.com/ubuntu-ports
+  drm_into_sysroot amd64 x86_64-linux-gnu  http://archive.ubuntu.com/ubuntu
 
-# --- 4. configure -------------------------------------------------------------
-# PGO: chromium maps every is_linux build to chrome/build/linux.pgo.txt regardless
-# of target_cpu, and the lite tarball already ships the .profdata it names. Setting
-# pgo_data_path explicitly skips update_pgo_profiles.py, which would need depot_tools.
-if [ "$PGO" = 1 ]; then
-  PGO_FILE=$(tr -d '[:space:]' < chrome/build/linux.pgo.txt)
-  [ -f "chrome/build/pgo_profiles/$PGO_FILE" ] || { echo "FAIL: PGO profile missing: $PGO_FILE" >&2; exit 1; }
-  PGO_ARGS="chrome_pgo_phase = 2
-pgo_data_path = \"//chrome/build/pgo_profiles/$PGO_FILE\""
-else
-  PGO_ARGS="chrome_pgo_phase = 0"
-fi
+  python3 build/linux/unbundle/replace_gn_files.py --system-libraries libdrm
 
-# Google API keys. There is no "enable sync" gn flag - sync is always compiled in;
-# it is the keys that gate sign-in. Baking them in is optional: api_key_cache.cc
-# honours $GOOGLE_API_KEY / $GOOGLE_DEFAULT_CLIENT_ID / $GOOGLE_DEFAULT_CLIENT_SECRET
-# at runtime for any build that isn't using official Chrome keys.
-# NB: Google restricted the Chrome Sync scope to official Chrome builds in 2021,
-# so keys from the chromium API-key registration will not sync bookmarks/passwords.
-KEY_ARGS=""
-if [ -n "${GOOGLE_API_KEY:-}" ]; then
-  KEY_ARGS="google_api_key = \"$GOOGLE_API_KEY\"
-google_default_client_id = \"${GOOGLE_DEFAULT_CLIENT_ID:-}\"
-google_default_client_secret = \"${GOOGLE_DEFAULT_CLIENT_SECRET:-}\""
-fi
+  # Don't let lld reject libdrm.so's undefined newer-glibc refs at link time.
+  # Chromium has no extra_ldflags gn arg, so patch the shared ldflags config.
+  if ! grep -q -- '--allow-shlib-undefined' build/config/compiler/BUILD.gn; then
+    sed -i 's|\(\s*\)"-Wl,--as-needed",|\1"-Wl,--as-needed",\n\1"-Wl,--allow-shlib-undefined",|' \
+      build/config/compiler/BUILD.gn
+    grep -q -- '--allow-shlib-undefined' build/config/compiler/BUILD.gn || {
+      echo "FAIL: could not patch -Wl,--allow-shlib-undefined into build/config/compiler/BUILD.gn" >&2
+      exit 1
+    }
+  fi
 
-mkdir -p out/arm64
-cat > out/arm64/args.gn <<GN
+  # tools/metrics:histograms_xml only exists in a git checkout
+  if [ -f build/config/gclient_args.gni ]; then
+    sed -i 's/^generate_location_tags = true/generate_location_tags = false/' build/config/gclient_args.gni
+  fi
+
+  # --- 4. configure -------------------------------------------------------------
+  # PGO: chromium maps every is_linux build to chrome/build/linux.pgo.txt regardless
+  # of target_cpu, and the lite tarball already ships the .profdata it names. Setting
+  # pgo_data_path explicitly skips update_pgo_profiles.py, which would need depot_tools.
+  if [ "$PGO" = 1 ]; then
+    PGO_FILE=$(tr -d '[:space:]' < chrome/build/linux.pgo.txt)
+    [ -f "chrome/build/pgo_profiles/$PGO_FILE" ] || { echo "FAIL: PGO profile missing: $PGO_FILE" >&2; exit 1; }
+    PGO_ARGS="chrome_pgo_phase = 2
+  pgo_data_path = \"//chrome/build/pgo_profiles/$PGO_FILE\""
+  else
+    PGO_ARGS="chrome_pgo_phase = 0"
+  fi
+
+  # Google API keys. There is no "enable sync" gn flag - sync is always compiled in;
+  # it is the keys that gate sign-in. Baking them in is optional: api_key_cache.cc
+  # honours $GOOGLE_API_KEY / $GOOGLE_DEFAULT_CLIENT_ID / $GOOGLE_DEFAULT_CLIENT_SECRET
+  # at runtime for any build that isn't using official Chrome keys.
+  # NB: Google restricted the Chrome Sync scope to official Chrome builds in 2021,
+  # so keys from the chromium API-key registration will not sync bookmarks/passwords.
+  KEY_ARGS=""
+  if [ -n "${GOOGLE_API_KEY:-}" ]; then
+    KEY_ARGS="google_api_key = \"$GOOGLE_API_KEY\"
+  google_default_client_id = \"${GOOGLE_DEFAULT_CLIENT_ID:-}\"
+  google_default_client_secret = \"${GOOGLE_DEFAULT_CLIENT_SECRET:-}\""
+  fi
+
+  mkdir -p out/arm64
+  cat > out/arm64/args.gn <<GN
 target_os = "linux"
 target_cpu = "arm64"
 use_sysroot = true              # Debian sysroot -> compatible with Ubuntu 24.04
@@ -429,13 +455,19 @@ enable_hangout_services_extension = true
 $KEY_ARGS
 GN
 
-buildtools/linux64/gn gen --fail-on-unused-args out/arm64
+  buildtools/linux64/gn gen --fail-on-unused-args out/arm64
+fi
 if [ "$CONFIGURE_ONLY" = 1 ]; then
   ninja -C out/arm64 -n chrome chrome_sandbox > /dev/null
   echo "== Chromium $VER configured; Ninja build graph verified =="
   exit 0
 fi
-ninja -C out/arm64 -j"$JOBS" chrome chrome_sandbox
+
+build_command=(ninja -C out/arm64 -j"$JOBS" chrome chrome_sandbox)
+if [ -n "${BUILD_TIMEOUT:-}" ]; then
+  build_command=(timeout --kill-after=60s "$BUILD_TIMEOUT" "${build_command[@]}")
+fi
+"${build_command[@]}"
 
 # --- 5. verify the linkage before packaging ----------------------------------
 cd out/arm64

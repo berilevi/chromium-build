@@ -15,7 +15,7 @@ Install host build prerequisites:
 
 ```bash
 sudo apt update
-sudo apt install -y python3 curl tar xz-utils gzip ninja-build pkg-config dpkg-dev binutils
+sudo apt install -y python3 curl tar xz-utils gzip unzip ninja-build pkg-config dpkg-dev binutils
 ```
 
 Run the build:
@@ -27,8 +27,8 @@ Run the build:
 # Build the latest Linux Stable release from ChromiumDash
 ./build-chromium-arm64-vaapi.sh latest
 
-# Build a specific future version
-./build-chromium-arm64-vaapi.sh 152.0.7999.42
+# Build a specific version
+./build-chromium-arm64-vaapi.sh 158.0.8127.107
 
 # Preview resolved settings without downloading or building
 ./build-chromium-arm64-vaapi.sh --dry-run latest
@@ -116,10 +116,12 @@ the repository pin, enter `latest` for Linux Stable, or enter a specific version
 The workflow accepts ThinLTO and PGO options and uploads the `.deb` and SHA-256
 checksum together as the `chromium-vaapi-arm64` artifact.
 
-Set the `BUILD_RUNNER` repository variable to the label of an x86-64 Ubuntu
-24.04 runner with at least 70 GiB free in its runner temp directory. Aim for
-100 GiB and 32 GiB RAM with ThinLTO enabled. A self-hosted runner needs the
-native prerequisites listed above. GitHub-hosted jobs are limited to six hours.
+The standard GitHub-hosted runner has a six hour job limit. The workflow can
+resume Ninja across up to six jobs using temporary build artifacts. Expect a
+full build to take many hours. For a single job, set the `BUILD_RUNNER`
+repository variable to an x86-64 Ubuntu 24.04 runner with about 100 GiB free
+and 32 GiB RAM for ThinLTO. A self-hosted runner needs the native prerequisites
+listed above.
 
 Select **Verify the ARM64 build configuration without compiling** to check the
 upstream source, toolchain setup and generated Ninja graph on a standard hosted
