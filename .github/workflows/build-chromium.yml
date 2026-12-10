@@ -1,5 +1,5 @@
 name: Build Chromium ARM64
-run-name: Chromium ARM64 ${{ inputs.version || 'pinned' }} (${{ inputs.configure_only && 'configuration' || 'build' }})
+run-name: Chromium ARM64 ${{ inputs.version || 'pinned' }} (${{ inputs.configure_only && 'configuration' || 'build' }})${{ inputs.lto && ' + ThinLTO' || '' }}
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
       lto:
-        description: Enable ThinLTO on a runner with enough memory
+        description: Enable ThinLTO
         type: boolean
         default: false
       pgo:
@@ -26,6 +26,7 @@ permissions:
 env:
   VER: ${{ inputs.version }}
   LTO: ${{ inputs.lto && '1' || '0' }}
+  LOW_MEMORY_LTO: ${{ inputs.lto && (inputs.configure_only || !vars.BUILD_RUNNER) && '1' || '0' }}
   PGO: ${{ inputs.pgo && '1' || '0' }}
   CHECKPOINT_BUILD: ${{ !inputs.configure_only && !vars.BUILD_RUNNER }}
   LAST_PART: 6
@@ -99,6 +100,16 @@ jobs:
           tar --zstd -xf "$RUNNER_TEMP/$PREVIOUS" -C "$ROOT"
           rm "$RUNNER_TEMP/$PREVIOUS"
           df -h "$ROOT" "$RUNNER_TEMP"
+
+      - name: Add temporary swap for ThinLTO
+        if: inputs.lto && env.CHECKPOINT_BUILD == 'true'
+        run: |
+          swap_file=$(mktemp "$RUNNER_TEMP/chromium-thinlto.XXXXXX")
+          fallocate -l 24G "$swap_file"
+          mkswap "$swap_file"
+          sudo swapon "$swap_file"
+          echo 'JOBS=3' >> "$GITHUB_ENV"
+          free -h
 
       - name: Compile and package Chromium
         id: compile

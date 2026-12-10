@@ -21,7 +21,8 @@ LIBDRM="${LIBDRM:-}"                          # auto-resolved from Ubuntu $UBUNT
 UBUNTU_SUITE="${UBUNTU_SUITE:-noble}"         # Ubuntu suite for libdrm packages
 ROOT="${ROOT:-$PWD/chromium-build}"
 JOBS="${JOBS:-$(nproc)}"
-LTO="${LTO:-1}"                               # ThinLTO; needs ~1.5GB RAM per link job. LTO=0 on a small box.
+LTO="${LTO:-1}"
+LOW_MEMORY_LTO="${LOW_MEMORY_LTO:-0}"
 PGO="${PGO:-1}"                               # use the bundled profile (chrome/build/pgo_profiles)
 PKG_REV="${PKG_REV:-1}"
 
@@ -54,6 +55,7 @@ Environment overrides:
   ROOT          Build workspace directory (default: \$PWD/chromium-build)
   JOBS          Parallel ninja jobs (default: \$(nproc))
   LTO           1=ThinLTO, 0=disable ThinLTO (default: 1)
+  LOW_MEMORY_LTO 1=use one ThinLTO backend and linker thread (default: 0)
   PGO           1=use bundled PGO profile, 0=disable (default: 1)
   PKG_REV       Debian package revision suffix (default: 1)
   BUILD_TIMEOUT Optional GNU timeout duration for Ninja (e.g. 285m)
@@ -211,6 +213,7 @@ echo "  VER          = $VER"
 echo "  ROOT         = $ROOT"
 echo "  JOBS         = $JOBS"
 echo "  LTO          = $LTO"
+echo "  LOW_MEMORY_LTO = $LOW_MEMORY_LTO"
 echo "  PGO          = $PGO"
 echo "  PKG_REV      = $PKG_REV"
 echo "  NODE_VER     = ${NODE_VER:-auto-detect from source}"
@@ -401,6 +404,19 @@ if [ "$RESUME_BUILD" = 0 ]; then
     }
   fi
 
+  LTO_ARGS=""
+  compiler_gn=build/config/compiler/BUILD.gn
+  if [ "$LTO" = 1 ] && [ "$LOW_MEMORY_LTO" = 1 ]; then
+    sed -i 's/"-Wl,--thinlto-jobs=all"/"-Wl,--thinlto-jobs=1", "-Wl,--threads=1"/' "$compiler_gn"
+    grep -Fq -- '"-Wl,--thinlto-jobs=1", "-Wl,--threads=1"' "$compiler_gn" || {
+      echo 'FAIL: could not limit Chromium ThinLTO linker threads' >&2
+      exit 1
+    }
+    LTO_ARGS="concurrent_links = 1"
+  elif grep -Fq -- '"-Wl,--thinlto-jobs=1", "-Wl,--threads=1"' "$compiler_gn"; then
+    sed -i 's/"-Wl,--thinlto-jobs=1", "-Wl,--threads=1"/"-Wl,--thinlto-jobs=all"/' "$compiler_gn"
+  fi
+
   # tools/metrics:histograms_xml only exists in a git checkout
   if [ -f build/config/gclient_args.gni ]; then
     sed -i 's/^generate_location_tags = true/generate_location_tags = false/' build/config/gclient_args.gni
@@ -442,6 +458,7 @@ is_official_build = true
 is_debug = false
 dcheck_always_on = false
 use_thin_lto = $([ "$LTO" = 1 ] && echo true || echo false)
+$LTO_ARGS
 is_cfi = false                  # defaults true once LTO is on; costs runtime speed
 arm_control_flow_integrity = "none"   # default "standard" (PAC+BTI) on linux arm64
 $PGO_ARGS

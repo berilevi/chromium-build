@@ -67,7 +67,8 @@ docker run --rm \
   chromium-arm64-builder latest
 ```
 
-On machines with limited RAM (< 24 GB), disable ThinLTO (`-e LTO=0`) or limit link concurrency via `JOBS`.
+On machines with limited RAM, use `-e LOW_MEMORY_LTO=1` to serialize linking
+and cap linker threads, or use `-e LTO=0` to turn off ThinLTO.
 
 ---
 
@@ -84,7 +85,8 @@ All settings can be overridden via environment variables:
 | `UBUNTU_SUITE` | `noble` | Ubuntu suite queried for `libdrm` packages |
 | `ROOT` | `$PWD/chromium-build` | Workspace directory for `src/`, `pkg/`, and output `.deb` |
 | `JOBS` | `$(nproc)` | Parallel Ninja build jobs |
-| `LTO` | `1` | `1` enables ThinLTO (~1.5 GB RAM per link job), `0` disables it |
+| `LTO` | `1` | `1` enables ThinLTO, `0` disables it |
+| `LOW_MEMORY_LTO` | `0` | `1` limits ThinLTO to one link at a time, using one backend and linker thread |
 | `PGO` | `1` | `1` uses the bundled PGO profile (`chrome/build/linux.pgo.txt`), `0` disables PGO |
 | `PKG_REV` | `1` | Debian package revision suffix (`<VER>-<PKG_REV>`) |
 | `GOOGLE_API_KEY` | *(unset)* | Optional Google API key baked into `args.gn` (along with `GOOGLE_DEFAULT_CLIENT_ID` / `GOOGLE_DEFAULT_CLIENT_SECRET`) |
@@ -114,8 +116,9 @@ CHROMIUM_NO_SANDBOX=1 chromium
 Run **Build Chromium ARM64** from the Actions tab. Leave the version blank for
 the repository pin, enter `latest` for Linux Stable, or enter a specific version.
 The workflow uploads the `.deb` and SHA-256 checksum together as the
-`chromium-vaapi-arm64` artifact. PGO is enabled by default. ThinLTO is optional
-because its link step can exceed the memory on standard hosted runners.
+`chromium-vaapi-arm64` artifact. PGO is enabled by default. When ThinLTO is
+selected on a standard hosted runner, the workflow limits Ninja to three jobs,
+uses one linker thread and one ThinLTO backend, and adds 24 GiB of temporary swap.
 
 The standard GitHub-hosted runner has a six hour job limit. The workflow can
 resume Ninja across up to six jobs using temporary build artifacts. Expect a
