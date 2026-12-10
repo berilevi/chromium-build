@@ -286,6 +286,23 @@ if [ "$RESUME_BUILD" = 0 ]; then
     third_party/cpython3/host/bin/python3 --version
   fi
 
+  # V8 metagen uses Chromium's pinned libclang library and Python bindings.
+  if grep -Fq "'src/third_party/llvm-libclang'" DEPS && [ ! -f third_party/llvm-libclang/bindings/python/clang/cindex.py ]; then
+    read -r LIBCLANG_OBJECT LIBCLANG_SHA256 < <(awk -F "'" '
+      $2 == "src/third_party/llvm-libclang" { package = 1 }
+      package && /^  },/ { exit }
+      package && $2 == "object_name" && $4 ~ /^Linux_x64\// { object = $4 }
+      object && $2 == "sha256sum" { print object, $4; exit }
+    ' DEPS)
+    echo "== installing $LIBCLANG_OBJECT =="
+    curl -fsSL --retry 3 -o libclang.tar.xz \
+      "https://commondatastorage.googleapis.com/chromium-browser-clang/$LIBCLANG_OBJECT"
+    printf '%s  libclang.tar.xz\n' "$LIBCLANG_SHA256" | sha256sum --check
+    mkdir -p third_party/llvm-libclang
+    tar -xf libclang.tar.xz -C third_party/llvm-libclang
+    rm libclang.tar.xz
+  fi
+
   # node: blink/resource codegen shells out to it
   if [ -z "$NODE_VER" ]; then
     NODE_VER=$(detect_node_version)
