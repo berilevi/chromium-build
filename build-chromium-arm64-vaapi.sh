@@ -404,7 +404,6 @@ if [ "$RESUME_BUILD" = 0 ]; then
     }
   fi
 
-  LTO_ARGS=""
   compiler_gn=build/config/compiler/BUILD.gn
   if [ "$LTO" = 1 ] && [ "$LOW_MEMORY_LTO" = 1 ]; then
     sed -i 's/"-Wl,--thinlto-jobs=all"/"-Wl,--thinlto-jobs=1", "-Wl,--threads=1"/' "$compiler_gn"
@@ -412,7 +411,6 @@ if [ "$RESUME_BUILD" = 0 ]; then
       echo 'FAIL: could not limit Chromium ThinLTO linker threads' >&2
       exit 1
     }
-    LTO_ARGS="concurrent_links = 1"
   elif grep -Fq -- '"-Wl,--thinlto-jobs=1", "-Wl,--threads=1"' "$compiler_gn"; then
     sed -i 's/"-Wl,--thinlto-jobs=1", "-Wl,--threads=1"/"-Wl,--thinlto-jobs=all"/' "$compiler_gn"
   fi
@@ -458,7 +456,6 @@ is_official_build = true
 is_debug = false
 dcheck_always_on = false
 use_thin_lto = $([ "$LTO" = 1 ] && echo true || echo false)
-$LTO_ARGS
 is_cfi = false                  # defaults true once LTO is on; costs runtime speed
 arm_control_flow_integrity = "none"   # default "standard" (PAC+BTI) on linux arm64
 $PGO_ARGS

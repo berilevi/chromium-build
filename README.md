@@ -67,8 +67,8 @@ docker run --rm \
   chromium-arm64-builder latest
 ```
 
-On machines with limited RAM, use `-e LOW_MEMORY_LTO=1` to serialize linking
-and cap linker threads, or use `-e LTO=0` to turn off ThinLTO.
+On machines with limited RAM, use `-e LOW_MEMORY_LTO=1` to cap linker threads,
+or use `-e LTO=0` to turn off ThinLTO.
 
 ---
 
@@ -86,7 +86,7 @@ All settings can be overridden via environment variables:
 | `ROOT` | `$PWD/chromium-build` | Workspace directory for `src/`, `pkg/`, and output `.deb` |
 | `JOBS` | `$(nproc)` | Parallel Ninja build jobs |
 | `LTO` | `1` | `1` enables ThinLTO, `0` disables it |
-| `LOW_MEMORY_LTO` | `0` | `1` limits ThinLTO to one link at a time, using one backend and linker thread |
+| `LOW_MEMORY_LTO` | `0` | `1` uses one ThinLTO backend and one linker thread per link |
 | `PGO` | `1` | `1` uses the bundled PGO profile (`chrome/build/linux.pgo.txt`), `0` disables PGO |
 | `PKG_REV` | `1` | Debian package revision suffix (`<VER>-<PKG_REV>`) |
 | `GOOGLE_API_KEY` | *(unset)* | Optional Google API key baked into `args.gn` (along with `GOOGLE_DEFAULT_CLIENT_ID` / `GOOGLE_DEFAULT_CLIENT_SECRET`) |
