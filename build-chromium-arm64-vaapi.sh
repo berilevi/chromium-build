@@ -11,7 +11,7 @@
 #   JOBS=$(nproc) LTO=0 ./build-chromium-arm64-vaapi.sh --clean latest
 set -euo pipefail
 
-DEFAULT_VER="151.0.7922.137"
+DEFAULT_VER="159.0.8154.58"
 FALLBACK_LIBDRM="2.4.125-1ubuntu0.1~24.04.2"  # noble-updates fallback if archive query fails
 
 VER="${VER:-$DEFAULT_VER}"
@@ -27,6 +27,7 @@ PKG_REV="${PKG_REV:-1}"
 
 CLEAN=0
 DRY_RUN=0
+CONFIGURE_ONLY=0
 
 usage() {
   cat <<EOF
@@ -39,6 +40,7 @@ Options:
   -v, --version <ver|latest>  Chromium version to build (default: $DEFAULT_VER)
       --clean                 Remove existing \$ROOT/src before downloading
       --dry-run               Resolve versions/settings and exit without building
+      --configure-only        Prepare sources and check the Ninja build graph
   -h, --help                  Show this help message
 
 Environment overrides:
@@ -70,6 +72,10 @@ while [ $# -gt 0 ]; do
       ;;
     --dry-run)
       DRY_RUN=1
+      shift
+      ;;
+    --configure-only)
+      CONFIGURE_ONLY=1
       shift
       ;;
     -h|--help)
@@ -423,7 +429,12 @@ enable_hangout_services_extension = true
 $KEY_ARGS
 GN
 
-buildtools/linux64/gn gen out/arm64
+buildtools/linux64/gn gen --fail-on-unused-args out/arm64
+if [ "$CONFIGURE_ONLY" = 1 ]; then
+  ninja -C out/arm64 -n chrome chrome_sandbox > /dev/null
+  echo "== Chromium $VER configured; Ninja build graph verified =="
+  exit 0
+fi
 ninja -C out/arm64 -j"$JOBS" chrome chrome_sandbox
 
 # --- 5. verify the linkage before packaging ----------------------------------

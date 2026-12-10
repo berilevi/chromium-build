@@ -1,0 +1,85 @@
+name: Build Chromium ARM64
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Chromium version or latest (blank uses the repository pin)'
+        type: string
+      configure_only:
+        description: 'Verify the ARM64 build configuration without compiling'
+        type: boolean
+        default: false
+      lto:
+        description: Enable ThinLTO
+        type: boolean
+        default: true
+      pgo:
+        description: Enable profile guided optimization
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ (!inputs.configure_only && vars.BUILD_RUNNER) || 'ubuntu-24.04' }}
+    timeout-minutes: ${{ fromJSON((!inputs.configure_only && vars.BUILD_RUNNER && '1440') || '360') }}
+    env:
+      VER: ${{ inputs.version }}
+      LTO: ${{ inputs.lto && '1' || '0' }}
+      PGO: ${{ inputs.pgo && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free disk space on the standard hosted runner
+        if: runner.environment == 'github-hosted' && (inputs.configure_only || !vars.BUILD_RUNNER)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
+          df -h "$RUNNER_TEMP"
+
+      - name: Check runner capacity
+        env:
+          CONFIGURE_ONLY: ${{ inputs.configure_only }}
+        run: |
+          df -h "$RUNNER_TEMP"
+          if [[ "$(uname -m)" != x86_64 ]]; then
+            echo '::error::The Chromium cross-build requires an x86-64 Linux runner.'
+            exit 1
+          fi
+          if [[ "$CONFIGURE_ONLY" == false ]]; then
+            free_kib=$(df --output=avail -k "$RUNNER_TEMP" | tail -n 1)
+            if (( free_kib < 70 * 1024 * 1024 )); then
+              echo '::error::The Chromium compile requires at least 70 GiB of free disk. Set the BUILD_RUNNER repository variable to an appropriately sized Linux x86-64 runner.'
+              exit 1
+            fi
+          fi
+          echo "ROOT=$(mktemp -d "$RUNNER_TEMP/chromium-build.XXXXXX")" >> "$GITHUB_ENV"
+
+      - name: Install build tools on GitHub-hosted runners
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3 curl tar xz-utils gzip ninja-build pkg-config dpkg-dev binutils
+
+      - name: Check Chromium build configuration
+        if: inputs.configure_only
+        run: ./build-chromium-arm64-vaapi.sh --configure-only
+
+      - name: Compile and package Chromium
+        if: '!inputs.configure_only'
+        run: ./build-chromium-arm64-vaapi.sh
+
+      - name: Upload Debian package and checksum
+        if: '!inputs.configure_only'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chromium-vaapi-arm64
+          path: |
+            ${{ env.ROOT }}/chromium-vaapi_*_arm64.deb
+            ${{ env.ROOT }}/chromium-vaapi_*_arm64.deb.sha256
+          if-no-files-found: error
+          compression-level: 0

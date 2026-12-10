@@ -21,7 +21,7 @@ sudo apt install -y python3 curl tar xz-utils gzip ninja-build pkg-config dpkg-d
 Run the build:
 
 ```bash
-# Build the default pinned version (151.0.7922.137)
+# Build the default pinned version (159.0.8154.58)
 ./build-chromium-arm64-vaapi.sh
 
 # Build the latest Linux Stable release from ChromiumDash
@@ -77,7 +77,7 @@ All settings can be overridden via environment variables:
 
 | Variable | Default | Description |
 |---|---|---|
-| `VER` | `151.0.7922.137` | Chromium version (`MAJOR.MINOR.BUILD.PATCH`) or `latest` (also accepted as positional arg or `--version`) |
+| `VER` | `159.0.8154.58` | Chromium version (`MAJOR.MINOR.BUILD.PATCH`) or `latest` (also accepted as positional arg or `--version`) |
 | `NODE_VER` | *auto-detected* | Node.js version parsed from `third_party/node/update_node_binaries` |
 | `GO_VER` | *auto-detected* | Go version parsed from `third_party/dawn/DEPS` (`dawn_go_version`) |
 | `LIBDRM` | *auto-resolved* | Ubuntu `libdrm2`/`libdrm-dev` version resolved from `$UBUNTU_SUITE-updates` (falls back to `2.4.125-1ubuntu0.1~24.04.2`) |
@@ -111,11 +111,19 @@ CHROMIUM_NO_SANDBOX=1 chromium
 
 ## GitHub Actions
 
-[`.github/workflows/build-chromium.yml`](.github/workflows/build-chromium.yml) supports:
-- **Manual builds** (`workflow_dispatch`) with selectable Chromium version (`latest` or explicit), `LTO`, `PGO`, and GitHub Release publishing.
-- **Weekly scheduled builds** (Mondays at 04:00 UTC) that automatically resolve the latest Linux Stable version and skip if `v<VER>` is already released.
+Run **Build Chromium ARM64** from the Actions tab. Leave the version blank for
+the repository pin, enter `latest` for Linux Stable, or enter a specific version.
+The workflow accepts ThinLTO and PGO options and uploads the `.deb` and SHA-256
+checksum together as the `chromium-vaapi-arm64` artifact.
 
-> **Runner sizing note:** Chromium cross-compilation needs ~70–100 GB of free disk space and at least 16 GB RAM (more with `LTO=1`). Standard `ubuntu-latest` GitHub-hosted runners may run out of disk or RAM; configure a repository variable `BUILD_RUNNER` (e.g., `self-hosted` or a larger GitHub-hosted runner label) for reliable CI builds.
+Set the `BUILD_RUNNER` repository variable to the label of an x86-64 Ubuntu
+24.04 runner with at least 70 GiB free in its runner temp directory. Aim for
+100 GiB and 32 GiB RAM with ThinLTO enabled. A self-hosted runner needs the
+native prerequisites listed above. GitHub-hosted jobs are limited to six hours.
+
+Select **Verify the ARM64 build configuration without compiling** to check the
+upstream source, toolchain setup and generated Ninja graph on a standard hosted
+runner before using the full build runner.
 
 ---
 
