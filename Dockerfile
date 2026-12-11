@@ -17,6 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && rm -rf /var/lib/apt/lists/*
 
 COPY build-chromium-arm64-vaapi.sh /usr/local/bin/build-chromium-arm64-vaapi.sh
+COPY install-chromium-desktop.sh /usr/local/bin/install-chromium-desktop.sh
 RUN chmod 755 /usr/local/bin/build-chromium-arm64-vaapi.sh
 
 ENV ROOT=/build

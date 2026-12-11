@@ -88,7 +88,7 @@ All settings can be overridden via environment variables:
 | `LTO` | `1` | `1` enables ThinLTO, `0` disables it |
 | `LOW_MEMORY_LTO` | `0` | `1` uses one ThinLTO backend and one linker thread per link |
 | `PGO` | `1` | `1` uses the bundled PGO profile (`chrome/build/linux.pgo.txt`), `0` disables PGO |
-| `PKG_REV` | `1` | Debian package revision suffix (`<VER>-<PKG_REV>`) |
+| `PKG_REV` | `2` | Debian package revision suffix (`<VER>-<PKG_REV>`) |
 | `GOOGLE_API_KEY` | *(unset)* | Optional Google API key baked into `args.gn` (along with `GOOGLE_DEFAULT_CLIENT_ID` / `GOOGLE_DEFAULT_CLIENT_SECRET`) |
 
 ---
@@ -116,12 +116,14 @@ CHROMIUM_NO_SANDBOX=1 chromium
 Run **Build Chromium ARM64** from the Actions tab. Leave the version blank for
 the repository pin, enter `latest` for Linux Stable, or enter a specific version.
 Set the Debian revision to a higher value when publishing another build of the
-same Chromium version. The revision defaults to `1` and appears in the package
+same Chromium version. The revision defaults to `2` and appears in the package
 version and filename.
 The workflow uploads the `.deb` and SHA-256 checksum together as the
-`chromium-vaapi-arm64` artifact. PGO is enabled by default. When ThinLTO is
-selected on a standard hosted runner, the workflow limits Ninja to three jobs,
-uses one linker thread and one ThinLTO backend, and adds 24 GiB of temporary swap.
+`chromium-vaapi-arm64` artifact. Packaging checks that the Chromium desktop
+entry points to its installed launcher and icon. PGO is enabled by default.
+When ThinLTO is selected on a standard hosted runner, the workflow limits Ninja
+to three jobs, uses one linker thread and one ThinLTO backend, and adds 24 GiB of
+temporary swap.
 
 The standard GitHub-hosted runner has a six hour job limit. The workflow can
 resume Ninja across up to six jobs using temporary build artifacts. Expect a

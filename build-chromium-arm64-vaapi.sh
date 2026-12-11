@@ -11,6 +11,7 @@
 #   JOBS=$(nproc) LTO=0 ./build-chromium-arm64-vaapi.sh --clean latest
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 DEFAULT_VER="159.0.8154.58"
 FALLBACK_LIBDRM="2.4.125-1ubuntu0.1~24.04.2"  # noble-updates fallback if archive query fails
 
@@ -24,7 +25,7 @@ JOBS="${JOBS:-$(nproc)}"
 LTO="${LTO:-1}"
 LOW_MEMORY_LTO="${LOW_MEMORY_LTO:-0}"
 PGO="${PGO:-1}"                               # use the bundled profile (chrome/build/pgo_profiles)
-PKG_REV="${PKG_REV:-1}"
+PKG_REV="${PKG_REV:-2}"
 
 CLEAN=0
 DRY_RUN=0
@@ -57,7 +58,7 @@ Environment overrides:
   LTO           1=ThinLTO, 0=disable ThinLTO (default: 1)
   LOW_MEMORY_LTO 1=use one ThinLTO backend and linker thread (default: 0)
   PGO           1=use bundled PGO profile, 0=disable (default: 1)
-  PKG_REV       Debian package revision suffix (default: 1)
+  PKG_REV       Debian package revision suffix (default: 2)
   BUILD_TIMEOUT Optional GNU timeout duration for Ninja (e.g. 285m)
   GOOGLE_API_KEY / GOOGLE_DEFAULT_CLIENT_ID / GOOGLE_DEFAULT_CLIENT_SECRET
                 Optional Google API credentials to bake into the build
@@ -535,16 +536,6 @@ done
 cp -a locales "$PKG/usr/lib/chromium/" 2>/dev/null || true
 [ -d resources ] && cp -a resources "$PKG/usr/lib/chromium/"
 
-# Desktop file
-sed \
-  -e 's/@@MENUNAME/Chromium Web Browser/g' \
-  -e 's/@@PACKAGE/chromium/g' \
-  -e 's/@@usr_bin_symlink_name/chromium/g' \
-  -e 's/@@startup_wm_class/chromium/g' \
-  -e 's/@@uri_scheme/x-scheme-handler\/chromium;/g' \
-  -e '/@@extra_desktop_entries/d' \
-  "$ROOT/src/chrome/installer/linux/common/desktop.template" > "$PKG/usr/share/applications/chromium.desktop"
-
 # Icons
 THEME_DIR="$ROOT/src/chrome/app/theme"
 cp -a "$THEME_DIR/default_100_percent/chromium/linux/product_logo_16.png" "$PKG/usr/share/icons/hicolor/16x16/apps/chromium.png"
@@ -592,6 +583,9 @@ exec /usr/lib/chromium/chrome \
 WRAP
 chmod 755 "$PKG/usr/bin/chromium"
 ln -s chromium "$PKG/usr/bin/chromium-browser"
+
+bash "$SCRIPT_DIR/install-chromium-desktop.sh" \
+  "$ROOT/src/chrome/installer/linux/common/desktop.template" "$PKG"
 
 cat > "$PKG/DEBIAN/control" <<CTL
 Package: chromium-vaapi

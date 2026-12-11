@@ -10,7 +10,7 @@ on:
       package_revision:
         description: 'Debian revision (increase for a rebuild of the same Chromium version)'
         type: string
-        default: '1'
+        default: '2'
       configure_only:
         description: 'Verify the ARM64 build configuration without compiling'
         type: boolean
