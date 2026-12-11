@@ -120,10 +120,10 @@ same Chromium version. The revision defaults to `2` and appears in the package
 version and filename.
 The workflow uploads the `.deb` and SHA-256 checksum together as the
 `chromium-vaapi-arm64` artifact. Packaging checks that the Chromium desktop
-entry points to its installed launcher and icon. PGO is enabled by default.
-When ThinLTO is selected on a standard hosted runner, the workflow limits Ninja
-to three jobs, uses one linker thread and one ThinLTO backend, and adds 24 GiB of
-temporary swap.
+entry points to its installed launcher and icon. ThinLTO and PGO are enabled by
+default. Clear **Enable ThinLTO** in the run form to disable it. For ThinLTO
+builds on a standard hosted runner, the workflow limits Ninja to three jobs,
+uses one linker thread and one ThinLTO backend, and adds 24 GiB of temporary swap.
 
 The standard GitHub-hosted runner has a six hour job limit. The workflow can
 resume Ninja across up to six jobs using temporary build artifacts. Expect a
