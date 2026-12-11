@@ -1,7 +1,7 @@
 #!/bin/bash
 # Cross-build Chromium for arm64 with VA-API enabled, targeting Ubuntu 24.04 (glibc 2.39).
 # Host: any x86_64 Linux with python3 curl tar xz-utils gzip unzip ninja-build pkg-config dpkg-dev binutils.
-# Produces: $ROOT/chromium-vaapi_<ver>_arm64.deb (plus .sha256)
+# Produces: $ROOT/chromium-vaapi_<ver>-<revision>_arm64.deb (plus .sha256)
 #
 #   sudo apt install -y python3 curl xz-utils gzip unzip ninja-build pkg-config dpkg-dev binutils
 # Re-runnable: keeps $ROOT/src, so a failed run resumes where it stopped.
@@ -207,6 +207,11 @@ if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "ERROR: invalid Chromium version '$VER' (expected MAJOR.MINOR.BUILD.PATCH or 'latest')" >&2
   exit 1
 fi
+if ! [[ "$PKG_REV" =~ ^[a-zA-Z0-9.+~]+$ ]]; then
+  echo "ERROR: invalid Debian package revision '$PKG_REV'" >&2
+  exit 1
+fi
+DEB="$ROOT/chromium-vaapi_${VER}-${PKG_REV}_arm64.deb"
 
 echo "== configuration =="
 echo "  VER          = $VER"
@@ -215,7 +220,7 @@ echo "  JOBS         = $JOBS"
 echo "  LTO          = $LTO"
 echo "  LOW_MEMORY_LTO = $LOW_MEMORY_LTO"
 echo "  PGO          = $PGO"
-echo "  PKG_REV      = $PKG_REV"
+echo "  PACKAGE      = $DEB"
 echo "  NODE_VER     = ${NODE_VER:-auto-detect from source}"
 echo "  GO_VER       = ${GO_VER:-auto-detect from source}"
 echo "  LIBDRM       = ${LIBDRM:-auto-resolve from Ubuntu $UBUNTU_SUITE-updates}"
@@ -615,7 +620,6 @@ CTL
 chmod 755 "$PKG/DEBIAN"
 chmod 644 "$PKG/DEBIAN/control"
 
-DEB="$ROOT/chromium-vaapi_${VER}_arm64.deb"
 dpkg-deb --build --root-owner-group "$PKG" "$DEB"
 ( cd "$ROOT" && sha256sum "$(basename "$DEB")" > "$(basename "$DEB").sha256" )
 echo "== built $DEB =="

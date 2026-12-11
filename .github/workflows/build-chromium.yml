@@ -7,6 +7,10 @@ on:
       version:
         description: 'Chromium version or latest (blank uses the repository pin)'
         type: string
+      package_revision:
+        description: 'Debian revision (increase for a rebuild of the same Chromium version)'
+        type: string
+        default: '1'
       configure_only:
         description: 'Verify the ARM64 build configuration without compiling'
         type: boolean
@@ -25,6 +29,7 @@ permissions:
 
 env:
   VER: ${{ inputs.version }}
+  PKG_REV: ${{ inputs.package_revision }}
   LTO: ${{ inputs.lto && '1' || '0' }}
   LOW_MEMORY_LTO: ${{ inputs.lto && (inputs.configure_only || !vars.BUILD_RUNNER) && '1' || '0' }}
   PGO: ${{ inputs.pgo && '1' || '0' }}

@@ -35,8 +35,8 @@ Run the build:
 ```
 
 The build produces:
-- `chromium-build/chromium-vaapi_<VER>_arm64.deb`
-- `chromium-build/chromium-vaapi_<VER>_arm64.deb.sha256`
+- `chromium-build/chromium-vaapi_<VER>-<PKG_REV>_arm64.deb`
+- `chromium-build/chromium-vaapi_<VER>-<PKG_REV>_arm64.deb.sha256`
 
 ### Resuming & Upgrading Versions
 
@@ -96,7 +96,7 @@ All settings can be overridden via environment variables:
 ## Installing on Target ARM64 Device (Ubuntu 24.04+)
 
 ```bash
-sudo apt install ./chromium-vaapi_<VER>_arm64.deb
+sudo apt install ./chromium-vaapi_<VER>-<PKG_REV>_arm64.deb
 ```
 
 The `/usr/bin/chromium` wrapper launches Chromium with:
@@ -115,6 +115,9 @@ CHROMIUM_NO_SANDBOX=1 chromium
 
 Run **Build Chromium ARM64** from the Actions tab. Leave the version blank for
 the repository pin, enter `latest` for Linux Stable, or enter a specific version.
+Set the Debian revision to a higher value when publishing another build of the
+same Chromium version. The revision defaults to `1` and appears in the package
+version and filename.
 The workflow uploads the `.deb` and SHA-256 checksum together as the
 `chromium-vaapi-arm64` artifact. PGO is enabled by default. When ThinLTO is
 selected on a standard hosted runner, the workflow limits Ninja to three jobs,
